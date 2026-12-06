@@ -1,0 +1,46 @@
+name: Plugin lint
+
+# Shared by the Trinity Court plugins (trinity-court-residents, trinity-court-projects).
+# PHP syntax on every file, then WordPress coding standards with the repo's own phpcs.xml.dist.
+
+on:
+  workflow_call:
+    inputs:
+      php-version:
+        description: PHP version, the one the live site runs.
+        type: string
+        default: "8.4"
+      extra-check:
+        description: A shell command run after the coding standards, with Composer's dev packages installed.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint (PHP ${{ inputs.php-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php-version }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Check syntax
+        run: find . -path ./vendor -prune -o -path ./node_modules -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l
+
+      - name: Install
+        run: composer install --no-interaction --no-progress
+
+      - name: WordPress coding standards
+        run: composer lint -- --report=summary
+
+      - name: Extra check
+        if: inputs.extra-check != ''
+        run: ${{ inputs.extra-check }}
