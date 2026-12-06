@@ -1,0 +1,81 @@
+name: Plugin release
+
+# Shared by the Trinity Court plugins. release-please opens or updates the release PR; when that PR
+# is merged it tags the version, and this builds <slug>-X.Y.Z.zip and attaches it to the release.
+# The websites only ever install that zip (Trinity Court's updates file looks for it).
+# The calling job must grant contents, issues and pull-requests write.
+
+on:
+  workflow_call:
+    inputs:
+      slug:
+        description: Plugin folder and main file name, e.g. trinity-court-projects.
+        type: string
+        required: true
+      files:
+        description: Space-separated files and folders that go in the zip.
+        type: string
+        required: true
+      composer:
+        description: Install Composer's non-dev packages (vendor/) before building.
+        type: boolean
+        default: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+        with:
+          config-file: .github/release-please-config.json
+          manifest-file: .github/.release-please-manifest.json
+
+  build:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      SLUG: ${{ inputs.slug }}
+      FILES: ${{ inputs.files }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Check the tag matches the version
+        run: |
+          version=$(sed -n 's/^ \* Version: *//p' "$SLUG.php")
+          if [ "v$version" != "$TAG" ]; then
+            echo "Tag $TAG does not match Version $version in $SLUG.php"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: shivammathur/setup-php@v2
+        if: inputs.composer
+        with:
+          php-version: "8.4"
+          tools: composer:v2
+          coverage: none
+
+      - name: Install (no dev packages)
+        if: inputs.composer
+        run: composer install --no-dev --no-interaction --no-progress --optimize-autoloader
+
+      - name: Build the plugin zip
+        run: |
+          mkdir -p "build/$SLUG"
+          # shellcheck disable=SC2086
+          cp -r $FILES "build/$SLUG/"
+          cd build && zip -rq "../$SLUG-$VERSION.zip" "$SLUG"
+
+      - name: Attach the zip to the release
+        run: gh release upload "$TAG" "$SLUG-$VERSION.zip"
